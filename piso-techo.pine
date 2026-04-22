@@ -1,0 +1,122 @@
+//@version=6
+indicator("Discount & Premium Reversal Score", overlay=true)
+
+// =====================================================================
+// 1. VARIABLES Y ENTRADAS
+// =====================================================================
+length_30 = input.int(30, title="Período Relativo (Días)", tooltip="Evalúa el alto/bajo de estos días")
+lookback_5y = 1260 // 1260 días hábiles = Aprox 5 años de datos para autorregulación
+
+// =====================================================================
+// 2. PRECIO PROMEDIO (SMA)
+// =====================================================================
+avg_length = input.int(50, title="Longitud Precio Promedio (SMA)")
+avg_price = ta.sma(close, avg_length)
+
+// =====================================================================
+// 3. CÁLCULO BASE: PORCENTAJES CONTRA EL HIGH/LOW DE 30 DÍAS
+// =====================================================================
+high_30 = ta.highest(high, length_30)
+low_30  = ta.lowest(low, length_30)
+
+// Porcentaje de caída desde el máximo relativo (-)
+pct_minus = high_30 > 0 ? ((high_30 - close) / high_30) * 100 : 0
+// Porcentaje de subida desde el mínimo relativo (+)
+pct_plus  = low_30 > 0  ? ((close - low_30) / low_30) * 100 : 0
+
+// =====================================================================
+// 4. AUTORREGULACIÓN CON HISTORIAL DE 5 AÑOS
+// =====================================================================
+// Mantenemos un histórico acumulativo por si la acción tiene menos de 5 años
+var float cum_max_minus = 0.0
+var float cum_max_plus  = 0.0
+cum_max_minus := math.max(cum_max_minus, pct_minus)
+cum_max_plus  := math.max(cum_max_plus, pct_plus)
+
+// Ventana móvil estricta de 5 años
+window_max_minus = ta.highest(pct_minus, lookback_5y)
+window_max_plus  = ta.highest(pct_plus, lookback_5y)
+
+hist_max_minus = nz(window_max_minus, cum_max_minus)
+hist_max_plus  = nz(window_max_plus, cum_max_plus)
+
+// Normalizamos el dato actual comparado con su peor/mejor comportamiento en 5 años (Rango 0 a 1)
+norm_minus = hist_max_minus > 0 ? (pct_minus / hist_max_minus) : 0
+norm_plus  = hist_max_plus > 0  ? (pct_plus / hist_max_plus) : 0
+
+// VALOR BASE: Positivo = Barata/Piso (Descuento). Negativo = Cara/Techo (Premium).
+base_valor = (norm_minus - norm_plus) * 100
+
+// =====================================================================
+// 5. CONFIRMACIÓN MULTI-INDICADOR (ARTÍCULO + VIX)
+// =====================================================================
+// RSI para sobrecompra/sobreventa
+rsi = ta.rsi(close, 14)
+
+// Bandas de Bollinger para volatilidad extrema calculadas explícitamente
+bb_mid = ta.sma(close, 20)
+bb_dev = ta.stdev(close, 20) * 2
+bb_upper = bb_mid + bb_dev
+bb_lower = bb_mid - bb_dev
+
+// MACD para divergencias y agotamiento de momentum calculado explícitamente
+[macd_line, signal_line, macd_hist] = ta.macd(close, 12, 26, 9)
+
+// Volumen para fuerza institucional
+vol_sma = ta.sma(volume, 20)
+is_high_volume = volume > (vol_sma * 1.5)
+
+// VIX para sentimiento general del mercado
+// Usamos "1D" para asegurar el dato diario correcto sin importar en qué marco temporal estés
+vix = nz(request.security("CBOE:VIX", "1D", close), 20) 
+
+// Multiplicador de Confluencia (Comienza en 1.0)
+float confluence = 1.0
+
+if base_valor >= 0 // Escenario buscando un PISO (Descuento)
+    if rsi < 30
+        confluence += 0.2 // Agrega 20% a la exactitud si hay sobreventa extrema
+    if close < bb_lower
+        confluence += 0.2 // Agrega 20% si rompió bandas hacia abajo
+    if vix > 25
+        confluence += 0.2 // Agrega 20% si el mercado global está en pánico (miedo = oportunidad)
+    if macd_hist > nz(macd_hist[1]) and macd_line < 0
+        confluence += 0.2 // Agrega 20% si el MACD empieza a girar al alza (divergencia)
+    if is_high_volume and close < open
+        confluence += 0.1 // Clímax de ventas (capitulación)
+
+else // Escenario buscando un TECHO (Cara)
+    if rsi > 70
+        confluence += 0.2 
+    if close > bb_upper
+        confluence += 0.2
+    if vix < 15
+        confluence += 0.2 // Complacencia extrema (exceso de confianza = peligro)
+    if macd_hist < nz(macd_hist[1]) and macd_line > 0
+        confluence += 0.2 // MACD perdiendo fuerza alcista
+    if is_high_volume and close > open
+        confluence += 0.1 // Clímax de euforia compradora
+
+// VALOR FINAL EXACTO
+final_valor = base_valor * confluence
+
+// =====================================================================
+// 6. INTERFAZ GRÁFICA (DASHBOARD)
+// =====================================================================
+// Dibujamos el precio promedio en el gráfico
+plot(avg_price, color=color.blue, title="Precio Promedio (SMA)", linewidth=2)
+
+// Tabla que muestra unicamente el SMA y el mensaje
+var table dashboard = table.new(position.top_right, 2, 2, bgcolor=color.new(color.black, 15), border_width=1, border_color=color.gray)
+
+// Colores del Mensaje
+color_mensaje = final_valor >= 0 ? color.new(color.green, 0) : color.new(color.red, 0)
+
+if barstate.islast
+    // Primera fila: Precio Promedio
+    table.cell(dashboard, 0, 0, "Precio Promedio", text_color=color.white, text_size=size.normal)
+    table.cell(dashboard, 1, 0, str.tostring(avg_price, format.mintick), text_color=color.white, text_size=size.normal)
+    
+    // Segunda fila: Mensaje DISCOUNT BY VALOR
+    table.cell(dashboard, 0, 1, "ESTADO ACTUAL", text_color=color.white, text_size=size.normal)
+    table.cell(dashboard, 1, 1, "DISCOUNT BY " + str.tostring(final_valor, "#.##") + "%", text_color=color_mensaje, text_size=size.large, text_halign=text.align_center)

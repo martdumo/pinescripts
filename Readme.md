@@ -9,6 +9,13 @@ Colección de indicadores avanzados desarrollados en **Pine Script v6** para la 
 
 ---
 
+## 📑 Índice de Herramientas
+1. [📅 Analizador de Estacionalidad](#1-analizador-de-estacionalidad-3-tablas-independientes)
+2. [🧠 Value Score Pro: Euforia/Miedo](#2-value-score-pro-euforiamiedo)
+3. [⚖️ Discount & Premium Reversal Score (Piso/Techo)](#3-discount--premium-reversal-score-piso-techo)
+
+---
+
 ## 🛠️ Herramientas Incluidas
 
 ### 1. 📅 Analizador de Estacionalidad (3 Tablas Independientes)
@@ -34,6 +41,21 @@ Un oscilador de sentimiento y valoración basado en los principios de inversión
     *   **Zonas de Riesgo (Rojo < -75):** Indica euforia o sobrevaloración extrema.
 *   **Historial Mensual:** Incluye una tabla con el cierre de los scores de los últimos 12 meses para seguimiento de tendencia macro.
 
+### 3. ⚖️ Discount & Premium Reversal Score (Piso/Techo)
+`piso-techo.pine`
+
+Este indicador identifica puntos de agotamiento de tendencia y posibles reversiones mediante un sistema de puntuación que normaliza el precio actual frente a su comportamiento histórico de 5 años:
+
+*   **Detección de Piso/Techo:** Calcula la posición del precio respecto a los máximos y mínimos de los últimos 30 días, ajustando el resultado según la volatilidad histórica de largo plazo (lookback de 1260 días).
+*   **Confluencia Multi-Indicador:** El score base se potencia mediante filtros de confirmación en tiempo real:
+    *   **RSI:** Detecta niveles críticos de sobrecompra o sobreventa.
+    *   **Bandas de Bollinger:** Identifica rupturas de los extremos de volatilidad (2 desviaciones estándar).
+    *   **MACD:** Analiza giros en el histograma y líneas de señal para confirmar el agotamiento del momentum.
+    *   **Volumen:** Filtra clímax de capitulación o euforia institucional mediante una SMA de 20 periodos.
+    *   **VIX (Sentimiento Global):** Ajusta la puntuación según el miedo o complacencia del mercado general (S&P 500).
+*   **Dashboard Visual:** Muestra un estado dinámico en la esquina superior derecha ("DISCOUNT" para suelos o "PREMIUM" para techos) con un porcentaje de fuerza de la señal.
+*   **Autorregulación:** Algoritmo inteligente que aprende de los últimos 5 años de datos para evitar señales falsas en activos con diferentes perfiles de riesgo.
+
 ---
 
 ## 🚀 Instalación y Uso
@@ -42,7 +64,7 @@ Un oscilador de sentimiento y valoración basado en los principios de inversión
 2. Crea un nuevo **Indicator**.
 3. Copia y pega el contenido del archivo `.pine` deseado.
 4. Haz clic en **Save** y luego en **Add to Chart**.
-5. *Nota: Se recomienda usar el timeframe diario (D) para una precisión óptima en ambos indicadores.*
+5. *Nota: Se recomienda usar el timeframe diario (D) para una precisión óptima en todos los indicadores.*
 
 ---
 
