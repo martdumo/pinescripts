@@ -41,20 +41,171 @@ Un oscilador de sentimiento y valoración basado en los principios de inversión
     *   **Zonas de Riesgo (Rojo < -75):** Indica euforia o sobrevaloración extrema.
 *   **Historial Mensual:** Incluye una tabla con el cierre de los scores de los últimos 12 meses para seguimiento de tendencia macro.
 
-### 3. ⚖️ Discount & Premium Reversal Score (Piso/Techo)
+### 3. ⚖️ Discount & Premium Reversal Score PRO (Piso/Techo)
 `piso-techo.pine`
 
-Este indicador identifica puntos de agotamiento de tendencia y posibles reversiones mediante un sistema de puntuación que normaliza el precio actual frente a su comportamiento histórico de 5 años:
+Este indicador cuantifica el desbalance entre precio, momentum y fundamentales para detectar zonas de **agotamiento de tendencia**, identificando posibles **pisos (oportunidad)** y **techos (riesgo)** mediante un sistema de scoring dinámico y adaptativo.
 
-*   **Detección de Piso/Techo:** Calcula la posición del precio respecto a los máximos y mínimos de los últimos 30 días, ajustando el resultado según la volatilidad histórica de largo plazo (lookback de 1260 días).
-*   **Confluencia Multi-Indicador:** El score base se potencia mediante filtros de confirmación en tiempo real:
-    *   **RSI:** Detecta niveles críticos de sobrecompra o sobreventa.
-    *   **Bandas de Bollinger:** Identifica rupturas de los extremos de volatilidad (2 desviaciones estándar).
-    *   **MACD:** Analiza giros en el histograma y líneas de señal para confirmar el agotamiento del momentum.
-    *   **Volumen:** Filtra clímax de capitulación o euforia institucional mediante una SMA de 20 periodos.
-    *   **VIX (Sentimiento Global):** Ajusta la puntuación según el miedo o complacencia del mercado general (S&P 500).
-*   **Dashboard Visual:** Muestra un estado dinámico en la esquina superior derecha ("DISCOUNT" para suelos o "PREMIUM" para techos) con un porcentaje de fuerza de la señal.
-*   **Autorregulación:** Algoritmo inteligente que aprende de los últimos 5 años de datos para evitar señales falsas en activos con diferentes perfiles de riesgo.
+---
+
+#### 🧠 Núcleo del Modelo
+
+El score se construye a partir de tres pilares principales:
+
+* **Reversión a la Media (Mean Reversion):**  
+  Mide la desviación porcentual del precio respecto a su media móvil adaptativa (SMA dinámica según timeframe).
+
+* **Momentum Asimétrico (30 días):**  
+  Evalúa cuánto cayó el precio desde su máximo reciente vs cuánto subió desde su mínimo, detectando desequilibrios reales de presión compradora/vendedora.
+
+* **Fundamentales (si disponibles):**  
+  Integra métricas clave como:
+  - P/E actual vs histórico (≈5 años)
+  - ROA (Return on Assets)
+  - ROIC (Return on Invested Capital)
+
+  Esto permite diferenciar entre:
+  - Caídas justificadas (trampas de valor)
+  - Oportunidades reales (descuento genuino)
+
+---
+
+#### ⚙️ Normalización Inteligente
+
+Todos los componentes son transformados mediante una función de **normalización no lineal (soft-clamping)** que:
+
+* Evita que valores extremos dominen el modelo  
+* Permite comparar activos con diferentes volatilidades  
+* Hace el score más estable entre acciones, índices y crypto  
+
+---
+
+#### 📊 Régimen de Mercado (Pesos Dinámicos)
+
+El indicador ajusta automáticamente la importancia de cada componente según el contexto:
+
+* **Mercado lateral →** mayor peso a reversión a la media  
+* **Mercado en tendencia →** mayor peso al momentum  
+
+Esto se calcula mediante la pendiente relativa entre SMA 50 y SMA 200.
+
+---
+
+#### 🚨 Detector de Overextension (Clave)
+
+Incorpora un modelo explícito de comportamiento de mercado:
+
+* 🚀 **Rush alcista (parabólico)**  
+  → Penalización por riesgo de burbuja / euforia  
+
+* 🩸 **Rush bajista (capitulación)**  
+  → Bonificación por oportunidad / pánico  
+
+Basado en:
+- Run-up desde mínimos (~6 meses)
+- Drawdown desde máximos
+
+---
+
+#### 🔍 Confluencia Multi-Indicador
+
+El score se amplifica o atenúa según señales técnicas en tiempo real:
+
+* **RSI**
+  - <30 → posible piso  
+  - >70 → posible techo  
+
+* **Bandas de Bollinger**
+  - Ruptura de extremos (±2σ)
+
+* **MACD**
+  - Giro del histograma
+  - Confirmación de cambio de momentum
+
+* **Volumen (Z-score)**
+  - Detecta clímax de capitulación o euforia institucional
+
+* **VIX (Sentimiento Global)**
+  - Alto → miedo (potencial oportunidad)
+  - Bajo → complacencia (potencial riesgo)
+
+---
+
+#### 🌍 Filtro Macro (Contexto de Mercado)
+
+Se incorpora un filtro basado en la **SMA 200**:
+
+* Mercado alcista → señales completas  
+* Mercado bajista → señales de compra penalizadas  
+
+Esto evita sobreexposición en contextos macro adversos.
+
+---
+
+#### 🧮 Score Final
+
+El resultado es un valor continuo acotado:
+
+* **+100 a +200 → Descuento fuerte (pánico / oportunidad)**  
+* **0 → Precio justo**  
+* **-100 a -200 → Sobreprecio (euforia / riesgo)**  
+
+---
+
+#### 📊 Dashboard Visual
+
+Panel en tiempo real que muestra:
+
+* Precio promedio (SMA)
+* P/E actual vs histórico (si aplica)
+* ROIC / ROA
+* Estado:
+  - 🟢 `DISCOUNT BY X%`
+  - 🔴 `OVERPRICED BY X%`
+
+Adaptativo:
+- Acciones → muestra fundamentales  
+- Crypto/Forex → modo técnico puro  
+
+---
+
+#### 🧠 Autorregulación Adaptativa
+
+El modelo se ajusta automáticamente según:
+
+* Tipo de activo (con o sin fundamentales)
+* Volatilidad implícita
+* Régimen de mercado
+* Comportamiento histórico (~5 años)
+
+Esto reduce significativamente:
+- Falsos positivos
+- Sesgos por activos específicos
+- Sobreajuste a condiciones pasadas
+
+---
+
+#### 🎯 Filosofía del Indicador
+
+Este sistema está diseñado bajo una premisa clave:
+
+> *El mercado castiga la euforia y recompensa el pánico.*
+
+Por lo tanto:
+- Subidas violentas → aumentan el riesgo esperado  
+- Caídas agresivas → aumentan la probabilidad de reversión  
+
+---
+
+#### 🧪 Uso recomendado
+
+* Swing trading / position trading  
+* Identificación de zonas de entrada/salida  
+* Confirmación de setups macro  
+* Complemento para análisis fundamental  
+
+---
+
 
 ---
 

@@ -1,108 +1,168 @@
 //@version=6
-indicator("Discount & Premium Reversal Score - Multi-TF", overlay=true)
+indicator("True Value & Fundamental Score PRO", overlay=true)
 
 // =====================================================================
-// 1. DETECCIÓN DINÁMICA DE TEMPORALIDAD (MULTI-TIMEFRAME)
+// 1. DETECCIÓN DINÁMICA DE TEMPORALIDAD
 // =====================================================================
-// Calculamos la proporción de velas por día para gráficos intradía (1440 minutos = 1 día)
 int bars_per_day = timeframe.isintraday ? math.round(1440 / timeframe.multiplier) : 1
-
-// Ajuste dinámico del "Corto Plazo" (Aprox 30 días equivalentes)
 int length_30 = timeframe.ismonthly ? 3 : timeframe.isweekly ? 4 : timeframe.isdaily ? 30 : math.min(500, 30 * bars_per_day)
-
-// Ajuste dinámico del "Largo Plazo" (Aprox 5 años equivalentes, capado a 4500)
-int lookback_5y = timeframe.ismonthly ? 60 : timeframe.isweekly ? 260 : timeframe.isdaily ? 1260 : math.min(4500, 1260 * bars_per_day)
-
-// Ajuste de la Media Móvil Promedio
 int avg_length = timeframe.ismonthly ? 12 : timeframe.isweekly ? 40 : timeframe.isdaily ? 50 : math.min(300, 50 * bars_per_day)
 
-// =====================================================================
-// 2. PRECIO PROMEDIO (SMA DINÁMICA)
-// =====================================================================
 avg_price = ta.sma(close, avg_length)
 
 // =====================================================================
-// 3. CÁLCULO BASE: PORCENTAJES CONTRA EL HIGH/LOW RELATIVO
+// 2. MOMENTUM Y CAÍDAS (30 DÍAS)
 // =====================================================================
 high_30 = ta.highest(high, length_30)
 low_30  = ta.lowest(low, length_30)
 
-// Porcentaje de caída desde el máximo relativo (-)
 pct_minus = high_30 > 0 ? ((high_30 - close) / high_30) * 100 : 0
-// Porcentaje de subida desde el mínimo relativo (+)
 pct_plus  = low_30 > 0  ? ((close - low_30) / low_30) * 100 : 0
 
 // =====================================================================
-// 4. AUTORREGULACIÓN HISTÓRICA
+// 3. FUNDAMENTALES (ROBUSTO)
 // =====================================================================
-var float cum_max_minus = 0.0
-var float cum_max_plus  = 0.0
+eps  = request.financial(syminfo.tickerid, "EARNINGS_PER_SHARE_BASIC_TTM", "TTM", ignore_invalid_symbol = true)
+roa  = request.financial(syminfo.tickerid, "RETURN_ON_ASSETS", "TTM", ignore_invalid_symbol = true)
+roic = request.financial(syminfo.tickerid, "RETURN_ON_INVESTED_CAPITAL", "TTM", ignore_invalid_symbol = true)
 
-cum_max_minus := math.max(cum_max_minus, pct_minus)
-cum_max_plus  := math.max(cum_max_plus, pct_plus)
+pe = (not na(eps) and eps > 0) ? (close / eps) : na
 
-window_max_minus = ta.highest(pct_minus, lookback_5y)
-window_max_plus  = ta.highest(pct_plus, lookback_5y)
+var float sum_pe = 0.0
+var int count_pe = 0
+if not na(pe)
+    sum_pe += pe
+    count_pe += 1
 
-hist_max_minus = nz(window_max_minus, cum_max_minus)
-hist_max_plus  = nz(window_max_plus, cum_max_plus)
-
-norm_minus = hist_max_minus > 0 ? (pct_minus / hist_max_minus) : 0
-norm_plus  = hist_max_plus > 0  ? (pct_plus / hist_max_plus) : 0
-
-// VALOR BASE (Rango general -100 a +100)
-base_valor = (norm_minus - norm_plus) * 100
+pe_hist_fallback = count_pe > 0 ? (sum_pe / count_pe) : na
+pe_hist = nz(ta.sma(pe, 1260), pe_hist_fallback)
 
 // =====================================================================
-// 5. CONFIRMACIÓN MULTI-INDICADOR Y VIX
+// 4. NORMALIZACIÓN (CLAVE)
+// =====================================================================
+norm(x) =>
+    float e2x = math.exp(2 * x / 50.0)
+    ((e2x - 1) / (e2x + 1)) * 100
+dev_sma = avg_price > 0 ? ((avg_price - close) / avg_price) * 100 : 0
+dev_mom = pct_minus - pct_plus
+
+// FUNDAMENTALES
+float dev_fund = 0.0
+int fund_count = 0
+
+if not na(pe) and not na(pe_hist) and pe_hist > 0
+    dev_fund += ((pe_hist - pe) / pe_hist) * 100
+    fund_count += 1
+
+if not na(roa)
+    dev_fund += (roa - 5)
+    fund_count += 1
+
+if not na(roic)
+    dev_fund += (roic - 10)
+    fund_count += 1
+
+avg_dev_fund = fund_count > 0 ? norm(dev_fund / fund_count) : 0.0
+
+// Normalización global
+dev_sma := norm(dev_sma)
+dev_mom := norm(dev_mom)
+
+// =====================================================================
+// 5. RÉGIMEN DE MERCADO (PESOS DINÁMICOS)
+// =====================================================================
+trend_strength = math.abs(ta.sma(close, 50) - ta.sma(close, 200)) / close
+
+float w_sma = trend_strength < 0.02 ? 0.5 : 0.3
+float w_mom = trend_strength < 0.02 ? 0.3 : 0.5
+float w_fun = fund_count > 0 ? 0.2 : 0.0
+
+float raw_discount = 0.0
+
+if fund_count > 0
+    raw_discount := (dev_sma * w_sma) + (dev_mom * w_mom) + (avg_dev_fund * w_fun)
+else
+    raw_discount := (dev_sma * 0.5) + (dev_mom * 0.5)
+
+// =====================================================================
+// 6. DETECTOR DE RUSH (CLAVE)
+// =====================================================================
+int lb = 126  // ~6 meses
+lowest_lb  = ta.lowest(close, lb)
+highest_lb = ta.highest(close, lb)
+
+runup = lowest_lb > 0 ? close / lowest_lb : 1.0
+drawdown = highest_lb > 0 ? close / highest_lb : 1.0
+
+// 🚀 Penaliza subidas violentas
+float bubble_penalty = math.max(0.0, runup - 2.0) * 25.0
+
+// 🩸 Bonifica caídas fuertes
+float panic_bonus = math.max(0.0, 0.7 - drawdown) * 60.0
+
+raw_discount := raw_discount - bubble_penalty + panic_bonus
+
+// =====================================================================
+// 7. MULTI-INDICADOR (CONFLUENCIA)
 // =====================================================================
 rsi = ta.rsi(close, 14)
 
-// Bandas de Bollinger separadas rigurosamente
 bb_mid = ta.sma(close, 20)
 bb_dev = ta.stdev(close, 20) * 2
 bb_upper = bb_mid + bb_dev
 bb_lower = bb_mid - bb_dev
 
-// MACD separado en su propia línea
 [macd_line, signal_line, macd_hist] = ta.macd(close, 12, 26, 9)
+macd_hist_prev = nz(macd_hist[1])
 
 vol_sma = ta.sma(volume, 20)
-is_high_volume = volume > (vol_sma * 1.5)
+vol_z = (volume - vol_sma) / ta.stdev(volume, 20)
+is_high_volume = vol_z > 1.5
 
-// El VIX
-vix = nz(request.security("CBOE:VIX", "1D", close), 20) 
-
-float confluence = 1.0
-
-if base_valor >= 0 // PISO (Descuento)
-    if rsi < 30
-        confluence += 0.2
-    if close < bb_lower
-        confluence += 0.2
-    if vix > 25
-        confluence += 0.2
-    if macd_hist > nz(macd_hist[1]) and macd_line < 0
-        confluence += 0.2
-    if is_high_volume and close < open
-        confluence += 0.1
-
-else // TECHO (Cara/Sobreprecio)
-    if rsi > 70
-        confluence += 0.2 
-    if close > bb_upper
-        confluence += 0.2
-    if vix < 15
-        confluence += 0.2
-    if macd_hist < nz(macd_hist[1]) and macd_line > 0
-        confluence += 0.2
-    if is_high_volume and close > open
-        confluence += 0.1
-
-final_valor = base_valor * confluence
+vix = nz(request.security("CBOE:VIX", "D", close), 20)
 
 // =====================================================================
-// 6. LÓGICA DE TEXTOS Y COLORES
+// 8. CONFLUENCIA INTELIGENTE
+// =====================================================================
+float confluence = 1.0
+
+if raw_discount >= 0
+    if rsi < 30
+        confluence += 0.15
+    if close < bb_lower
+        confluence += 0.15
+    if vix > 25
+        confluence += 0.15
+    if macd_hist > macd_hist_prev and macd_line < 0
+        confluence += 0.15
+    if is_high_volume and close < open
+        confluence += 0.10
+else
+    if rsi > 70
+        confluence += 0.15
+    if close > bb_upper
+        confluence += 0.15
+    if vix < 15
+        confluence += 0.15
+    if macd_hist < macd_hist_prev and macd_line > 0
+        confluence += 0.15
+    if is_high_volume and close > open
+        confluence += 0.10
+
+// =====================================================================
+// 9. FILTRO MACRO
+// =====================================================================
+sma200 = ta.sma(close, 200)
+macro_trend = close > sma200 ? 1 : -1
+
+float final_valor = raw_discount * confluence
+final_valor := final_valor * (macro_trend > 0 ? 1.0 : 0.85)
+
+// Clamp final
+final_valor := math.max(-200, math.min(200, final_valor))
+
+// =====================================================================
+// 10. UI (INTOCADO PERO MÁS CLARO)
 // =====================================================================
 string msg_texto = ""
 color color_mensaje = na
@@ -115,18 +175,26 @@ else
     msg_texto := "OVERPRICED BY " + valor_absoluto
     color_mensaje := color.new(color.red, 0)
 
-// =====================================================================
-// 7. INTERFAZ GRÁFICA (DASHBOARD)
-// =====================================================================
 plot(avg_price, color=color.blue, title="Precio Promedio (SMA)", linewidth=2)
 
-var table dashboard = table.new(position.top_right, 2, 2, bgcolor=color.new(color.black, 15), border_width=1, border_color=color.gray)
+// =====================================================================
+// DASHBOARD
+// =====================================================================
+var table dashboard = table.new(position.top_right, 2, 5, bgcolor=color.new(color.black, 15), border_width=1)
 
 if barstate.islast
-    // Fila 1: Temporalidad y Precio Promedio
-    table.cell(dashboard, 0, 0, "SMA Promedio", text_color=color.white, text_size=size.normal)
-    table.cell(dashboard, 1, 0, str.tostring(avg_price, format.mintick), text_color=color.white, text_size=size.normal)
-    
-    // Fila 2: Mensaje Dinámico
-    table.cell(dashboard, 0, 1, "STATUS", text_color=color.white, text_size=size.normal)
-    table.cell(dashboard, 1, 1, msg_texto, text_color=color_mensaje, text_size=size.large, text_halign=text.align_center)
+    table.cell(dashboard, 0, 0, "SMA", text_color=color.white)
+    table.cell(dashboard, 1, 0, str.tostring(avg_price, format.mintick))
+
+    if fund_count > 0
+        table.cell(dashboard, 0, 1, "P/E")
+        table.cell(dashboard, 1, 1, str.tostring(pe, "#.##") + " (" + str.tostring(pe_hist, "#.##") + ")")
+
+        table.cell(dashboard, 0, 2, "ROIC/ROA")
+        table.cell(dashboard, 1, 2, str.tostring(roic, "#.##") + "% / " + str.tostring(roa, "#.##") + "%")
+
+        table.cell(dashboard, 0, 3, "STATUS")
+        table.cell(dashboard, 1, 3, msg_texto, text_color=color_mensaje, text_size=size.large)
+    else
+        table.cell(dashboard, 0, 1, "STATUS")
+        table.cell(dashboard, 1, 1, msg_texto, text_color=color_mensaje, text_size=size.large)
